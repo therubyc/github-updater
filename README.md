@@ -1,6 +1,6 @@
 # GitHub Updater
 
-Windows-App, die VST3-Plug-ins aus GitHub Actions herunterlädt und installiert. Sie sucht unter den letzten zehn erfolgreichen Runs des Standardbranches nach einem installierbaren Windows-x64-Build.
+Windows-App, die VST3-Plug-ins aus GitHub Actions herunterlädt und installiert. Sie sucht unter den letzten zehn erfolgreichen Actions-Runs aller Branches (ohne Forks) nach einem installierbaren Windows-x64-Build.
 
 ## Starten
 
@@ -15,7 +15,7 @@ Die **Repo-Übersicht** speichert alle bisher gewählten Repos. Mit **Strg+Klick
 
 ### Updates per Namenssuche
 
-Im Tab **Updates** einen Text eingeben, z. B. `dvd`. Die App sucht alle eigenen Repos, deren Name diesen Text enthält (Groß-/Kleinschreibung egal), und prüft jeden gegen den neuesten erfolgreichen Build des Standardbranches.
+Im Tab **Updates** einen Text eingeben, z. B. `dvd`. Die App sucht alle eigenen Repos, deren Name diesen Text enthält (Groß-/Kleinschreibung egal), und prüft jeden gegen den neuesten erfolgreichen Actions-Build aller Branches (ohne Forks).
 
 - **Update verfügbar**: der neueste Build ist nicht der installierte. Diese Repos sind vorausgewählt.
 - **Aktuell**: der installierte Build entspricht dem neuesten.

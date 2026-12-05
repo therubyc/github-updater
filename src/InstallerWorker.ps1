@@ -52,11 +52,14 @@ function Get-RepoFromUrl([string]$Url) {
     throw 'Erwartet wird ein GitHub-Repo-Link wie https://github.com/therubyc/dvd-layer'
 }
 
+# Erfolgreiche Actions-Runs aller Branches. Runs aus Forks bleiben außen vor,
+# weil ihre Artefakte von fremdem Code stammen.
 function Get-LatestRuns([string]$Repo) {
-    $branch = Invoke-Gh api --hostname github.com "repos/$Repo" --jq '.default_branch'
-    $json = Invoke-Gh run list -R "github.com/$Repo" --branch $branch --status success --limit 10 --json 'databaseId,headSha,createdAt'
+    $filter = '[.workflow_runs[] | select(.head_repository.id == .repository.id) | {databaseId: .id, headSha: .head_sha, createdAt: .created_at}]'
+    $json = Invoke-Gh api --hostname github.com "repos/$Repo/actions/runs?status=success&per_page=30" --jq $filter
     if (-not $json) { return @() }
-    return @((($json -join "`n") | ConvertFrom-Json) | Sort-Object createdAt -Descending)
+    $runs = ($json -join "`n") | ConvertFrom-Json
+    return @($runs | Sort-Object createdAt -Descending | Select-Object -First 10)
 }
 
 function Get-ArtifactNames([string]$Repo, $RunId) {
@@ -119,7 +122,7 @@ try {
             if ($plugins.Count) { $foundRun = $run; break }
         }
         if (-not $plugins.Count) {
-            throw 'Keine Windows-x64-VST3 in den letzten zehn erfolgreichen Runs des Standardbranches gefunden.'
+            throw 'Keine Windows-x64-VST3 in den letzten zehn erfolgreichen Actions-Runs gefunden.'
         }
         # Die App merkt sich diesen Run, damit das Repo später als aktuell gilt.
         [Console]::WriteLine("RUN|$($foundRun.databaseId)|$($foundRun.headSha)")
