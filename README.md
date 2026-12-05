@@ -1,0 +1,24 @@
+# GitHub Updater
+
+Windows-App, die VST3-Plug-ins aus GitHub Actions herunterlädt und installiert. Sie sucht unter den letzten zehn erfolgreichen Runs des Standardbranches nach einem installierbaren Windows-x64-Build.
+
+## Starten
+
+1. [VST3-Installer.exe herunterladen](../../raw/main/dist/VST3-Installer.exe).
+2. GitHub CLI installieren, falls es fehlt, mit `winget install --id GitHub.cli -e`.
+3. Die EXE öffnen, die Windows-Abfrage bestätigen und bei Bedarf **Bei GitHub anmelden** wählen.
+4. Je einen GitHub-Repo-Link pro Zeile einfügen und **Installieren** klicken.
+
+Die App arbeitet die Links nacheinander ab. Fehler erscheinen pro Repo im Statusfeld. Ableton Live muss zum Installieren geschlossen sein. Die App schreibt in den VST3-Systemordner `C:\Program Files\Common Files\VST3`.
+
+Die **Repo-Übersicht** speichert alle bisher gewählten Repos. Mit **Strg+Klick** lassen sich mehrere auswählen. Die letzten fünf stehen zusätzlich im Hauptfenster.
+
+## Bauen
+
+Unter Windows mit Windows PowerShell und dem .NET-Framework-Compiler:
+
+```powershell
+powershell.exe -NoProfile -File .\build.ps1
+```
+
+Die EXE landet unter `build\VST3-Installer.exe`. Der PowerShell-Installer wird als Ressource eingebettet und braucht beim Start keine separate Skriptdatei.
