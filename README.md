@@ -13,6 +13,16 @@ Die App arbeitet die Links nacheinander ab. Fehler erscheinen pro Repo im Status
 
 Die **Repo-Übersicht** speichert alle bisher gewählten Repos. Mit **Strg+Klick** lassen sich mehrere auswählen. Die letzten fünf stehen zusätzlich im Hauptfenster.
 
+### Updates per Namenssuche
+
+Im Tab **Updates** einen Text eingeben, z. B. `dvd`. Die App sucht alle eigenen Repos, deren Name diesen Text enthält (Groß-/Kleinschreibung egal), und prüft jeden gegen den neuesten erfolgreichen Build des Standardbranches.
+
+- **Update verfügbar**: der neueste Build ist nicht der installierte. Diese Repos sind vorausgewählt.
+- **Aktuell**: der installierte Build entspricht dem neuesten.
+- **Nicht installiert**: noch kein Build über diese App installiert (oder vor diesem Update installiert).
+
+**Ausgewählte aktualisieren** installiert die angehakten Repos nacheinander und ersetzt die VST3s im Systemordner. Der installierte Stand wird in `%LOCALAPPDATA%\GitHubVST3Installer\installed-builds.json` gemerkt. Ableton Live muss auch dafür geschlossen sein.
+
 ## Bauen
 
 Unter Windows mit Windows PowerShell und dem .NET-Framework-Compiler:

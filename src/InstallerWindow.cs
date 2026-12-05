@@ -34,33 +34,57 @@ internal static class Program
 
 internal sealed class InstallerWindow : Form
 {
+    private const int MaxRecent = 5;
+    private const string Outdated = "Update verfügbar";
+    private const string UpToDate = "Aktuell";
+
     private static readonly Color Canvas = Color.FromArgb(245, 246, 242);
+    private static readonly Color Surface = Color.White;
     private static readonly Color Ink = Color.FromArgb(22, 32, 29);
     private static readonly Color Muted = Color.FromArgb(83, 99, 92);
     private static readonly Color Accent = Color.FromArgb(20, 90, 68);
+    private static readonly Color AccentSoft = Color.FromArgb(226, 238, 232);
+    private static readonly Color Border = Color.FromArgb(214, 221, 216);
+    private static readonly Color Warn = Color.FromArgb(166, 99, 16);
+    private static readonly Color Danger = Color.FromArgb(151, 51, 36);
 
+    private readonly TabControl tabs = new TabControl();
+    private readonly TabPage installTab = new TabPage("Installieren");
+    private readonly TabPage updateTab = new TabPage("Updates");
     private readonly TextBox repo = new TextBox();
     private readonly Button install = new Button();
     private readonly LinkLabel login = new LinkLabel();
     private readonly LinkLabel allRepos = new LinkLabel();
+    private readonly Label historyLabel = new Label();
+    private readonly LinkLabel[] historyLinks = new LinkLabel[MaxRecent];
+    private readonly TextBox prefixBox = new TextBox();
+    private readonly Button check = new Button();
+    private readonly Button selectOutdated = new Button();
+    private readonly Button update = new Button();
+    private readonly ListView builds = new ListView();
+    private readonly Panel statusCard = new Panel();
     private readonly Label status = new Label();
     private readonly TextBox detail = new TextBox();
-    private readonly Panel historyPanel = new Panel();
     private readonly List<string> history = new List<string>();
+    private readonly Dictionary<string, Dictionary<string, string>> installedBuilds =
+        new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
     private readonly string historyPath;
+    private readonly string buildsPath;
     private readonly ToolTip linkHints = new ToolTip();
     private bool busy;
 
     public InstallerWindow(string historyFile = null)
     {
-        historyPath = historyFile ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "GitHubVST3Installer", "recent-repos.txt");
+        string dataFolder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GitHubVST3Installer");
+        historyPath = historyFile ?? Path.Combine(dataFolder, "recent-repos.txt");
+        buildsPath = Path.Combine(dataFolder, "installed-builds.json");
+
         Text = "VST3 Installer";
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(560, 417);
+        ClientSize = new Size(580, 646);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         Font = new Font("Segoe UI", 10f);
@@ -68,83 +92,216 @@ internal sealed class InstallerWindow : Form
         ForeColor = Ink;
 
         var title = new Label {
-            Text = "VST3 Installer", Font = new Font("Segoe UI", 23f, FontStyle.Bold),
-            AutoSize = true, Location = new Point(26, 19)
+            Text = "VST3 Installer", Font = new Font("Segoe UI Semibold", 22f),
+            AutoSize = true, Location = new Point(26, 18), ForeColor = Ink
         };
         var subtitle = new Label {
             Text = "Windows-Builds aus GitHub Actions", ForeColor = Muted,
-            AutoSize = true, Location = new Point(29, 66)
+            AutoSize = true, Location = new Point(29, 62)
         };
+
+        tabs.Bounds = new Rectangle(24, 100, 532, 380);
+        tabs.Font = new Font("Segoe UI Semibold", 10f);
+        tabs.DrawMode = TabDrawMode.OwnerDrawFixed;
+        tabs.SizeMode = TabSizeMode.Fixed;
+        tabs.ItemSize = new Size(150, 36);
+        tabs.DrawItem += DrawTab;
+        installTab.BackColor = Surface;
+        updateTab.BackColor = Surface;
+        tabs.TabPages.Add(installTab);
+        tabs.TabPages.Add(updateTab);
+
+        BuildInstallTab();
+        BuildUpdateTab();
+
+        statusCard.Bounds = new Rectangle(24, 496, 532, 130);
+        statusCard.BackColor = Border;
+        var statusSurface = new Panel { BackColor = Surface, Bounds = new Rectangle(1, 1, 530, 128) };
+        status.Bounds = new Rectangle(18, 14, 494, 24);
+        status.Font = new Font("Segoe UI Semibold", 11f);
+        status.ForeColor = Accent;
+        status.AutoEllipsis = true;
+        status.Text = "Bereit";
+        detail.Bounds = new Rectangle(18, 44, 494, 74);
+        detail.Multiline = true;
+        detail.ScrollBars = ScrollBars.Vertical;
+        detail.ReadOnly = true;
+        detail.BorderStyle = BorderStyle.None;
+        detail.BackColor = Surface;
+        detail.ForeColor = Muted;
+        detail.Text = "Ableton Live vor der Installation schließen.";
+        detail.AccessibleName = "Statusdetails";
+        statusSurface.Controls.Add(status);
+        statusSurface.Controls.Add(detail);
+        statusCard.Controls.Add(statusSurface);
+
+        Controls.AddRange(new Control[] { title, subtitle, tabs, statusCard });
+        Shown += delegate { repo.Focus(); };
+        FormClosing += delegate(object sender, FormClosingEventArgs e) {
+            if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
+        };
+
+        LoadHistory();
+        LoadBuilds();
+        ShowHistory();
+    }
+
+    private void BuildInstallTab()
+    {
         var label = new Label {
-            Text = "GitHub-Repo-Links · ein Link pro Zeile", AutoSize = true, Location = new Point(29, 109)
+            Text = "GitHub-Repo-Links · ein Link pro Zeile", ForeColor = Muted,
+            AutoSize = true, Location = new Point(20, 16)
         };
-        var inputBorder = new Panel {
-            BackColor = Color.FromArgb(178, 191, 183), Bounds = new Rectangle(29, 134, 502, 85)
-        };
-        var inputSurface = new Panel {
-            BackColor = Color.White, Bounds = new Rectangle(1, 1, 500, 83)
-        };
+        var inputBorder = new Panel { BackColor = Border, Bounds = new Rectangle(20, 40, 488, 96) };
+        var inputSurface = new Panel { BackColor = Surface, Bounds = new Rectangle(1, 1, 486, 94) };
         repo.AccessibleName = label.Text;
         repo.Multiline = true;
         repo.ScrollBars = ScrollBars.Vertical;
         repo.AcceptsReturn = true;
         repo.Font = new Font("Segoe UI", 11f);
         repo.BorderStyle = BorderStyle.None;
-        repo.Bounds = new Rectangle(10, 7, 480, 69);
-        inputSurface.Controls.Add(repo);
-        inputBorder.Controls.Add(inputSurface);
-
-        install.Text = "Installieren";
-        install.Bounds = new Rectangle(29, 232, 140, 38);
-        install.FlatStyle = FlatStyle.Flat;
-        install.FlatAppearance.BorderSize = 0;
-        install.BackColor = Accent;
-        install.ForeColor = Color.White;
-        install.Font = new Font("Segoe UI Semibold", 10f);
-        install.Cursor = Cursors.Hand;
-        install.Click += InstallClicked;
+        repo.Bounds = new Rectangle(12, 10, 462, 74);
         repo.KeyDown += delegate(object control, KeyEventArgs key) {
             if (!key.Control || key.KeyCode != Keys.Enter) return;
             key.SuppressKeyPress = true;
             install.PerformClick();
         };
+        inputSurface.Controls.Add(repo);
+        inputBorder.Controls.Add(inputSurface);
+
+        install.Text = "Installieren";
+        install.Bounds = new Rectangle(20, 150, 150, 38);
+        StylePrimary(install);
+        install.Click += InstallClicked;
 
         login.Text = "Bei GitHub anmelden";
         login.AutoSize = true;
         login.LinkColor = Accent;
         login.ActiveLinkColor = Ink;
-        login.Location = new Point(184, 242);
+        login.Location = new Point(188, 161);
         login.LinkClicked += LoginClicked;
 
         allRepos.Text = "Repo-Übersicht";
         allRepos.AutoSize = true;
         allRepos.LinkColor = Accent;
         allRepos.ActiveLinkColor = Ink;
-        allRepos.Location = new Point(390, 242);
+        allRepos.Location = new Point(394, 161);
         allRepos.LinkClicked += OpenRepoOverview;
 
-        status.Text = "Bereit";
-        status.AutoEllipsis = true;
-        status.Bounds = new Rectangle(29, 287, 502, 20);
-        status.Font = new Font("Segoe UI Semibold", 10f);
-        detail.Text = "Ableton Live vor der Installation schließen.";
-        detail.Multiline = true;
-        detail.ScrollBars = ScrollBars.Vertical;
-        detail.Bounds = new Rectangle(29, 311, 502, 89);
-        detail.ReadOnly = true;
-        detail.BorderStyle = BorderStyle.None;
-        detail.BackColor = Canvas;
-        detail.ForeColor = Muted;
-        detail.AccessibleName = "Statusdetails";
+        historyLabel.Text = "Letzte Repos";
+        historyLabel.Font = new Font("Segoe UI Semibold", 10f);
+        historyLabel.ForeColor = Ink;
+        historyLabel.AutoSize = true;
+        historyLabel.Location = new Point(20, 204);
 
-        historyPanel.Location = new Point(29, 411);
-        Controls.AddRange(new Control[] { title, subtitle, label, inputBorder, install, login, allRepos, status, detail, historyPanel });
-        LoadHistory();
-        ShowHistory();
-        Shown += delegate { repo.Focus(); };
-        FormClosing += delegate(object sender, FormClosingEventArgs e) {
-            if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
+        for (int i = 0; i < MaxRecent; i++)
+        {
+            var link = new LinkLabel {
+                AutoEllipsis = true, LinkColor = Accent, ActiveLinkColor = Ink,
+                Location = new Point(20, 228 + 22 * i), Size = new Size(488, 20), Visible = false
+            };
+            link.LinkClicked += delegate { if (link.Tag != null) SelectRepo((string)link.Tag); };
+            historyLinks[i] = link;
+            installTab.Controls.Add(link);
+        }
+
+        installTab.Controls.Add(label);
+        installTab.Controls.Add(inputBorder);
+        installTab.Controls.Add(install);
+        installTab.Controls.Add(login);
+        installTab.Controls.Add(allRepos);
+        installTab.Controls.Add(historyLabel);
+    }
+
+    private void BuildUpdateTab()
+    {
+        var label = new Label {
+            Text = "Repos, deren Name diesen Text enthält (z. B. dvd)", ForeColor = Muted,
+            AutoSize = true, Location = new Point(20, 16)
         };
+        prefixBox.Font = new Font("Segoe UI", 11f);
+        prefixBox.Bounds = new Rectangle(20, 40, 330, 30);
+        prefixBox.AccessibleName = label.Text;
+        prefixBox.KeyDown += delegate(object control, KeyEventArgs key) {
+            if (key.KeyCode != Keys.Enter) return;
+            key.SuppressKeyPress = true;
+            check.PerformClick();
+        };
+
+        check.Text = "Repos prüfen";
+        check.Bounds = new Rectangle(364, 39, 144, 32);
+        StylePrimary(check);
+        check.Click += CheckClicked;
+
+        builds.View = View.Details;
+        builds.FullRowSelect = true;
+        builds.CheckBoxes = true;
+        builds.HideSelection = false;
+        builds.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+        builds.BorderStyle = BorderStyle.FixedSingle;
+        builds.BackColor = Surface;
+        builds.Bounds = new Rectangle(20, 84, 488, 200);
+        builds.AccessibleName = "Gefundene Repos";
+        builds.Columns.Add("Repo", 200);
+        builds.Columns.Add("Status", 130);
+        builds.Columns.Add("Installiert", 78);
+        builds.Columns.Add("Neuester Build", 80);
+
+        selectOutdated.Text = "Alle Updates wählen";
+        selectOutdated.Bounds = new Rectangle(20, 296, 180, 34);
+        StyleSecondary(selectOutdated);
+        selectOutdated.Click += SelectOutdatedClicked;
+
+        update.Text = "Ausgewählte aktualisieren";
+        update.Bounds = new Rectangle(288, 296, 220, 34);
+        StylePrimary(update);
+        update.Click += UpdateClicked;
+
+        updateTab.Controls.Add(label);
+        updateTab.Controls.Add(prefixBox);
+        updateTab.Controls.Add(check);
+        updateTab.Controls.Add(builds);
+        updateTab.Controls.Add(selectOutdated);
+        updateTab.Controls.Add(update);
+    }
+
+    private void DrawTab(object sender, DrawItemEventArgs e)
+    {
+        bool selected = e.Index == tabs.SelectedIndex;
+        using (var background = new SolidBrush(selected ? Surface : Canvas))
+            e.Graphics.FillRectangle(background, e.Bounds);
+        TextRenderer.DrawText(e.Graphics, tabs.TabPages[e.Index].Text, tabs.Font, e.Bounds,
+            selected ? Ink : Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        if (selected)
+        {
+            using (var accent = new SolidBrush(Accent))
+                e.Graphics.FillRectangle(accent, new Rectangle(e.Bounds.X, e.Bounds.Bottom - 3, e.Bounds.Width, 3));
+        }
+    }
+
+    private static void StylePrimary(Button button)
+    {
+        button.FlatStyle = FlatStyle.Flat;
+        button.FlatAppearance.BorderSize = 0;
+        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(14, 72, 54);
+        button.BackColor = Accent;
+        button.ForeColor = Color.White;
+        button.Font = new Font("Segoe UI Semibold", 10f);
+        button.Cursor = Cursors.Hand;
+        button.UseVisualStyleBackColor = false;
+    }
+
+    private static void StyleSecondary(Button button)
+    {
+        button.FlatStyle = FlatStyle.Flat;
+        button.FlatAppearance.BorderSize = 1;
+        button.FlatAppearance.BorderColor = Border;
+        button.FlatAppearance.MouseOverBackColor = AccentSoft;
+        button.BackColor = Surface;
+        button.ForeColor = Ink;
+        button.Font = new Font("Segoe UI Semibold", 10f);
+        button.Cursor = Cursors.Hand;
+        button.UseVisualStyleBackColor = false;
     }
 
     private static string FindGitHubCli()
@@ -183,6 +340,12 @@ internal sealed class InstallerWindow : Form
         };
     }
 
+    private static string ReadWorker()
+    {
+        using (var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("InstallerWorker.ps1")))
+            return reader.ReadToEnd();
+    }
+
     private void LoginClicked(object sender, LinkLabelLinkClickedEventArgs e)
     {
         try
@@ -216,6 +379,13 @@ internal sealed class InstallerWindow : Form
             return;
         }
 
+        await InstallRepos(urls, invalid);
+    }
+
+    // Arbeitet die Repos nacheinander ab und gibt die erfolgreich installierten URLs zurück.
+    private async Task<HashSet<string>> InstallRepos(List<string> urls, List<string> invalid)
+    {
+        var succeeded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         SetBusy(true);
         var results = invalid.Select(value => "Ungültiger Link: " + value).ToList();
         string historyError = RememberRepos(urls);
@@ -234,6 +404,7 @@ internal sealed class InstallerWindow : Form
                 {
                     string installed = await Task.Run(() => RunInstaller(url, cli, progress, urls.Count > 1));
                     results.Add(RepoPath(url) + " · Installiert: " + installed);
+                    succeeded.Add(url);
                     completed++;
                 }
                 catch (Exception error)
@@ -265,6 +436,195 @@ internal sealed class InstallerWindow : Form
             detail.ScrollToCaret();
             SetBusy(false);
         }
+        return succeeded;
+    }
+
+    private void CheckClicked(object sender, EventArgs e)
+    {
+        if (busy) return;
+        string prefix = prefixBox.Text.Trim();
+        if (prefix.Length == 0)
+        {
+            SetStatus("Name fehlt", "Gib einen Teil des Repo-Namens ein, z. B. dvd.", true);
+            prefixBox.Focus();
+            return;
+        }
+        CheckRepos(prefix);
+    }
+
+    private async void CheckRepos(string prefix)
+    {
+        SetBusy(true);
+        builds.Items.Clear();
+        var problems = new List<string>();
+        try
+        {
+            string cli = FindGitHubCli();
+            SetStatus("Suche Repos …", "Repos mit „" + prefix + "“ im Namen werden gesucht.", false);
+            string listing = await Task.Run(() => QueryWorker("list", null, cli));
+            var matches = listing.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Where(line => line.StartsWith("REPO|", StringComparison.Ordinal))
+                .Select(line => line.Substring(5))
+                .Where(item => item.Substring(item.IndexOf('/') + 1).IndexOf(prefix, StringComparison.OrdinalIgnoreCase) >= 0)
+                .OrderBy(item => item, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (matches.Count == 0)
+            {
+                SetStatus("Keine Treffer", "Kein Repo enthält „" + prefix + "“ im Namen.", false);
+                return;
+            }
+
+            for (int i = 0; i < matches.Count; i++)
+            {
+                string path = matches[i];
+                string url = "https://github.com/" + path;
+                ListViewItem row = AddBuildRow(path, url);
+                SetStatus(String.Format("Prüfe {0}/{1} · {2}", i + 1, matches.Count, path), "", false);
+                try
+                {
+                    string answer = await Task.Run(() => QueryWorker("check", url, cli));
+                    string latest = answer.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                        .FirstOrDefault(line => line.StartsWith("LATEST|", StringComparison.Ordinal));
+                    if (latest == null) throw new InvalidOperationException("Keine Antwort von GitHub.");
+
+                    string[] parts = latest.Split('|');
+                    if (parts.Length < 3)
+                    {
+                        SetRow(row, "Keine Builds", Danger, "—", "—");
+                        row.Checked = false;
+                        continue;
+                    }
+
+                    string runId = parts[1];
+                    string latestSha = ShortSha(parts[2]);
+                    Dictionary<string, string> installed = InstalledFor(path);
+                    if (installed == null)
+                    {
+                        SetRow(row, "Nicht installiert", Muted, "—", latestSha);
+                    }
+                    else if (String.Equals(installed["run"], runId, StringComparison.Ordinal))
+                    {
+                        SetRow(row, UpToDate, Accent, ShortSha(installed["sha"]), latestSha);
+                    }
+                    else
+                    {
+                        SetRow(row, Outdated, Warn, ShortSha(installed["sha"]), latestSha);
+                    }
+                    row.Checked = row.SubItems[1].Text == Outdated;
+                }
+                catch (Exception error)
+                {
+                    SetRow(row, "Fehler", Danger, "—", "—");
+                    row.Checked = false;
+                    problems.Add(path + " · " + error.Message);
+                }
+            }
+
+            int updates = builds.Items.Cast<ListViewItem>().Count(item => item.SubItems[1].Text == Outdated);
+            string heading = updates > 0
+                ? String.Format("{0} Update(s) verfügbar", updates)
+                : "Alles auf dem neuesten Stand";
+            string message = String.Format("{0} Repo(s) mit „{1}“ geprüft.", matches.Count, prefix);
+            if (problems.Count > 0) message += Environment.NewLine + String.Join(Environment.NewLine, problems);
+            SetStatus(heading, message, problems.Count > 0);
+        }
+        catch (Exception error)
+        {
+            SetStatus("Prüfung gestoppt", error.Message, true);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private void SelectOutdatedClicked(object sender, EventArgs e)
+    {
+        foreach (ListViewItem row in builds.Items)
+            row.Checked = row.SubItems[1].Text == Outdated;
+    }
+
+    private async void UpdateClicked(object sender, EventArgs e)
+    {
+        if (busy) return;
+        var urls = new List<string>();
+        foreach (ListViewItem row in builds.CheckedItems) urls.Add((string)row.Tag);
+        if (urls.Count == 0)
+        {
+            SetStatus("Nichts ausgewählt", "Hake die Repos an, die aktualisiert werden sollen.", true);
+            return;
+        }
+
+        HashSet<string> succeeded = await InstallRepos(urls, new List<string>());
+        foreach (ListViewItem row in builds.Items)
+        {
+            if (!succeeded.Contains((string)row.Tag)) continue;
+            string latest = row.SubItems[3].Text;
+            SetRow(row, UpToDate, Accent, latest, latest);
+            row.Checked = false;
+        }
+    }
+
+    private ListViewItem AddBuildRow(string path, string url)
+    {
+        var row = new ListViewItem(path) { Tag = url, UseItemStyleForSubItems = false };
+        row.SubItems.Add("Prüfe …");
+        row.SubItems.Add("—");
+        row.SubItems.Add("—");
+        builds.Items.Add(row);
+        return row;
+    }
+
+    private static void SetRow(ListViewItem row, string state, Color color, string installed, string latest)
+    {
+        row.SubItems[1].Text = state;
+        row.SubItems[1].ForeColor = color;
+        row.SubItems[2].Text = installed;
+        row.SubItems[3].Text = latest;
+    }
+
+    private static string ShortSha(string sha)
+    {
+        if (String.IsNullOrEmpty(sha)) return "—";
+        return sha.Length > 7 ? sha.Substring(0, 7) : sha;
+    }
+
+    private Dictionary<string, string> InstalledFor(string repoPath)
+    {
+        lock (installedBuilds)
+        {
+            Dictionary<string, string> record;
+            return installedBuilds.TryGetValue(repoPath, out record) ? record : null;
+        }
+    }
+
+    // Fragt GitHub über das Worker-Skript ab, ohne etwas herunterzuladen.
+    private static string QueryWorker(string mode, string url, string cli)
+    {
+        var start = PowerShell(ReadWorker(), false);
+        start.EnvironmentVariables["VST3_MODE"] = mode;
+        start.EnvironmentVariables["VST3_REPO_URL"] = url ?? "";
+        start.EnvironmentVariables["VST3_GH_EXE"] = cli;
+        using (var process = Process.Start(start))
+        {
+            Task<string> errorText = process.StandardError.ReadToEndAsync();
+            string output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            string errors = errorText.Result;
+            if (process.ExitCode == 0) return output;
+            throw new InvalidOperationException(WorkerError(errors));
+        }
+    }
+
+    private static string WorkerError(string stderr)
+    {
+        var lines = stderr.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        string main = lines.FirstOrDefault(line => line.StartsWith("ERROR|", StringComparison.Ordinal));
+        string message = main != null ? main.Substring(6) : "Die GitHub-Abfrage ist fehlgeschlagen.";
+        var extra = lines.Where(line => !line.StartsWith("ERROR|", StringComparison.Ordinal)).Take(3).ToList();
+        if (extra.Count > 0) message += " " + String.Join(" ", extra);
+        return message;
     }
 
     private sealed class LiveOpenException : Exception
@@ -272,20 +632,18 @@ internal sealed class InstallerWindow : Form
         public LiveOpenException(string message) : base(message) { }
     }
 
-
     private string RunInstaller(string url, string cli, string progress, bool batch)
     {
-        string worker;
-        using (var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("InstallerWorker.ps1")))
-            worker = reader.ReadToEnd();
-
-        var start = PowerShell(worker, false);
+        var start = PowerShell(ReadWorker(), false);
+        start.EnvironmentVariables["VST3_MODE"] = "install";
         start.EnvironmentVariables["VST3_REPO_URL"] = url;
         start.EnvironmentVariables["VST3_GH_EXE"] = cli;
         start.EnvironmentVariables["VST3_BATCH"] = batch ? "1" : "0";
         var installed = new List<string>();
         var errors = new List<string>();
         var diagnostics = new List<string>();
+        string runId = null;
+        string sha = null;
         using (var process = new Process { StartInfo = start })
         {
             process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs line) {
@@ -295,6 +653,15 @@ internal sealed class InstallerWindow : Form
                     var items = new JavaScriptSerializer().Deserialize<string[]>(line.Data.Substring(7));
                     int choice = (int)Invoke(new Func<int>(() => ChoosePlugin(items)));
                     process.StandardInput.WriteLine(choice);
+                }
+                else if (line.Data.StartsWith("RUN|", StringComparison.Ordinal))
+                {
+                    string[] parts = line.Data.Split('|');
+                    if (parts.Length >= 3)
+                    {
+                        runId = parts[1];
+                        sha = parts[2];
+                    }
                 }
                 else if (line.Data.StartsWith("INSTALLED|", StringComparison.Ordinal))
                     installed.Add(Path.GetFileName(line.Data.Substring(10)));
@@ -311,7 +678,11 @@ internal sealed class InstallerWindow : Form
             process.BeginErrorReadLine();
             process.WaitForExit();
 
-            if (process.ExitCode == 0 && installed.Count > 0) return String.Join(", ", installed);
+            if (process.ExitCode == 0 && installed.Count > 0)
+            {
+                if (runId != null) SaveBuild(RepoPath(url), runId, sha);
+                return String.Join(", ", installed);
+            }
 
             string error = errors.Count == 0 ? "Die Installation konnte nicht abgeschlossen werden." : errors[errors.Count - 1];
             if (error.StartsWith("GitHub CLI", StringComparison.Ordinal) && diagnostics.Count > 0)
@@ -321,6 +692,40 @@ internal sealed class InstallerWindow : Form
             if (installed.Count > 0) error += " Bereits installiert: " + String.Join(", ", installed);
             throw new InvalidOperationException(error);
         }
+    }
+
+    // Merkt sich, welcher Build eines Repos zuletzt installiert wurde.
+    private void SaveBuild(string repoPath, string runId, string sha)
+    {
+        lock (installedBuilds)
+        {
+            installedBuilds[repoPath] = new Dictionary<string, string> { { "run", runId }, { "sha", sha ?? "" } };
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(buildsPath));
+                File.WriteAllText(buildsPath, new JavaScriptSerializer().Serialize(installedBuilds), new UTF8Encoding(false));
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private void LoadBuilds()
+    {
+        try
+        {
+            if (!File.Exists(buildsPath)) return;
+            var saved = new JavaScriptSerializer()
+                .Deserialize<Dictionary<string, Dictionary<string, string>>>(File.ReadAllText(buildsPath));
+            if (saved == null) return;
+            foreach (var pair in saved)
+            {
+                if (pair.Value != null && pair.Value.ContainsKey("run")) installedBuilds[pair.Key] = pair.Value;
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        catch (Exception) { }
     }
 
     private int ChoosePlugin(string[] items)
@@ -344,6 +749,8 @@ internal sealed class InstallerWindow : Form
                 Text = "Abbrechen", DialogResult = DialogResult.Cancel,
                 Bounds = new Rectangle(379, 195, 106, 33)
             };
+            StylePrimary(confirm);
+            StyleSecondary(cancel);
             dialog.Controls.AddRange(new Control[] { list, confirm, cancel });
             dialog.AcceptButton = confirm;
             dialog.CancelButton = cancel;
@@ -386,6 +793,8 @@ internal sealed class InstallerWindow : Form
                 Text = "Schließen", Bounds = new Rectangle(399, 365, 121, 32),
                 DialogResult = DialogResult.Cancel
             };
+            StylePrimary(select);
+            StyleSecondary(close);
 
             Action refresh = delegate {
                 string query = search.Text.Trim();
@@ -443,13 +852,13 @@ internal sealed class InstallerWindow : Form
 
     private void SelectRepos(IList<string> urls)
     {
+        tabs.SelectedTab = installTab;
         repo.Text = String.Join(Environment.NewLine, urls);
         repo.Focus();
         repo.SelectionStart = repo.TextLength;
         string error = RememberRepos(urls);
         SetStatus("Bereit", "Klicke auf Installieren, um die Warteschlange zu starten." + error, false);
     }
-
 
     private static string NormalizeRepo(string text)
     {
@@ -503,37 +912,16 @@ internal sealed class InstallerWindow : Form
 
     private void ShowHistory()
     {
-        const int maxRecent = 5;
-        int recentCount = Math.Min(history.Count, maxRecent);
-        historyPanel.SuspendLayout();
-        while (historyPanel.Controls.Count > 0) historyPanel.Controls[0].Dispose();
-        historyPanel.Visible = recentCount > 0;
-        float dpi = AutoScaleMode == AutoScaleMode.Dpi ? CurrentAutoScaleDimensions.Height / 96f : 1f;
-        Func<int, int> px = value => (int)Math.Round(value * dpi);
-        if (recentCount > 0)
+        historyLabel.Visible = history.Count > 0;
+        for (int i = 0; i < MaxRecent; i++)
         {
-            historyPanel.Size = new Size(px(502), px(33 + 26 * recentCount));
-            var header = new Label {
-                Text = "Letzte Repos", AutoSize = true, Location = new Point(0, px(3)),
-                Font = new Font("Segoe UI Semibold", 10f, GraphicsUnit.Point)
-            };
-            historyPanel.Controls.Add(header);
-            for (int i = 0; i < recentCount; i++)
-            {
-                string url = history[i];
-                var link = new LinkLabel {
-                    Text = url.Substring("https://github.com/".Length), LinkColor = Accent,
-                    ActiveLinkColor = Ink, AutoEllipsis = true, AutoSize = false,
-                    Bounds = new Rectangle(0, px(29 + 26 * i), px(502), px(24))
-                };
-                link.LinkClicked += delegate { SelectRepo(url); };
-                linkHints.SetToolTip(link, url);
-                historyPanel.Controls.Add(link);
-            }
+            bool show = i < history.Count;
+            historyLinks[i].Visible = show;
+            if (!show) continue;
+            historyLinks[i].Text = RepoPath(history[i]);
+            historyLinks[i].Tag = history[i];
+            linkHints.SetToolTip(historyLinks[i], history[i]);
         }
-        int height = px(recentCount == 0 ? 417 : 454 + 26 * recentCount);
-        ClientSize = new Size(ClientSize.Width, height);
-        historyPanel.ResumeLayout();
     }
 
     protected override void Dispose(bool disposing)
@@ -545,24 +933,16 @@ internal sealed class InstallerWindow : Form
     private void SetBusy(bool value)
     {
         busy = value;
-        install.Enabled = !value;
-        repo.ReadOnly = value;
-        login.Enabled = !value;
-        allRepos.Enabled = !value;
-        historyPanel.Enabled = !value;
+        tabs.Enabled = !value;
         UseWaitCursor = value;
     }
 
     private void SetStatus(string heading, string message, bool error)
     {
         status.Text = heading;
-        status.ForeColor = error ? Color.FromArgb(151, 51, 36) : Accent;
+        status.ForeColor = error ? Danger : Accent;
         detail.Text = message;
-
+        detail.SelectionStart = 0;
         detail.AccessibleDescription = message;
     }
 }
-
-
-
-

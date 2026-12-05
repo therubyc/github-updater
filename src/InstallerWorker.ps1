@@ -1,4 +1,5 @@
 $RepoUrl = $env:VST3_REPO_URL
+$Mode = if ($env:VST3_MODE) { $env:VST3_MODE } else { 'install' }
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $OutputEncoding = [Console]::OutputEncoding
 $env:GH_PROMPT_DISABLED = '1'
@@ -42,24 +43,58 @@ function Find-Plugins([string]$Directory) {
     }
 }
 
-try {
-    Assert-LiveClosed
-    if ($RepoUrl.Trim() -notmatch '^https://github\.com/([a-z0-9-]+)/([a-z0-9_.-]+)/?$') {
-        throw 'Erwartet wird ein GitHub-Repo-Link wie https://github.com/therubyc/dvd-layer'
+function Get-RepoFromUrl([string]$Url) {
+    if ($Url.Trim() -match '^https://github\.com/([a-z0-9-]+)/([a-z0-9_.-]+)/?$') {
+        $repo = '{0}/{1}' -f $Matches[1], ($Matches[2] -replace '\.git$', '')
+        if (($repo -split '/')[1] -in @('', '.', '..')) { throw 'Ungueltiger Repo-Name.' }
+        return $repo
     }
-    $repo = '{0}/{1}' -f $Matches[1], ($Matches[2] -replace '\.git$', '')
-    if (($repo -split '/')[1] -in @('', '.', '..')) { throw 'Ungueltiger Repo-Name.' }
+    throw 'Erwartet wird ein GitHub-Repo-Link wie https://github.com/therubyc/dvd-layer'
+}
 
-    $branch = Invoke-Gh api --hostname github.com "repos/$repo" --jq '.default_branch'
-    $runs = Invoke-Gh run list -R "github.com/$repo" --branch $branch --status success --limit 10 --json databaseId,url,createdAt
-    $runs = ($runs | ConvertFrom-Json) | Sort-Object createdAt -Descending
-    $plugins = @()
+function Get-LatestRuns([string]$Repo) {
+    $branch = Invoke-Gh api --hostname github.com "repos/$Repo" --jq '.default_branch'
+    $json = Invoke-Gh run list -R "github.com/$Repo" --branch $branch --status success --limit 10 --json databaseId,headSha,createdAt
+    if (-not $json) { return @() }
+    return @((($json -join "`n") | ConvertFrom-Json) | Sort-Object createdAt -Descending)
+}
+
+function Get-ArtifactNames([string]$Repo, $RunId) {
+    return @(Invoke-Gh api --hostname github.com --paginate "repos/$Repo/actions/runs/$RunId/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | .name')
+}
+
+try {
+    if ($Mode -eq 'install') { Assert-LiveClosed }
+
+    # Alle Repos des angemeldeten Kontos, für die Namenssuche in der App.
+    if ($Mode -eq 'list') {
+        foreach ($name in @(Invoke-Gh repo list --limit 1000 --json nameWithOwner --jq '.[].nameWithOwner')) {
+            if ($name) { [Console]::WriteLine("REPO|$name") }
+        }
+        return
+    }
+
+    $repo = Get-RepoFromUrl $RepoUrl
+
+    # Nur nachsehen, ohne etwas herunterzuladen oder zu installieren.
+    if ($Mode -eq 'check') {
+        foreach ($run in @(Get-LatestRuns $repo)) {
+            if (@(Get-ArtifactNames $repo $run.databaseId).Count -gt 0) {
+                [Console]::WriteLine("LATEST|$($run.databaseId)|$($run.headSha)")
+                return
+            }
+        }
+        [Console]::WriteLine('LATEST|none')
+        return
+    }
 
     $temp = Join-Path ([IO.Path]::GetTempPath()) "github-vst3-$([guid]::NewGuid())"
     New-Item -ItemType Directory -Path $temp | Out-Null
     try {
-        foreach ($run in $runs) {
-            $names = @(Invoke-Gh api --hostname github.com --paginate "repos/$repo/actions/runs/$($run.databaseId)/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | .name')
+        $plugins = @()
+        $foundRun = $null
+        foreach ($run in @(Get-LatestRuns $repo)) {
+            $names = @(Get-ArtifactNames $repo $run.databaseId)
             if (-not $names.Count) { continue }
 
             [Console]::WriteLine("Prüfe GitHub Actions Run $($run.databaseId) …")
@@ -81,11 +116,13 @@ try {
                     $plugins += @(Find-Plugins $unpacked)
                 }
             }
-            if ($plugins.Count) { break }
+            if ($plugins.Count) { $foundRun = $run; break }
         }
         if (-not $plugins.Count) {
             throw 'Keine Windows-x64-VST3 in den letzten zehn erfolgreichen Runs des Standardbranches gefunden.'
         }
+        # Die App merkt sich diesen Run, damit das Repo später als aktuell gilt.
+        [Console]::WriteLine("RUN|$($foundRun.databaseId)|$($foundRun.headSha)")
 
         $selectedPlugins = @($plugins[0])
         if ($plugins.Count -gt 1 -and $env:VST3_BATCH -eq '1') {
@@ -143,6 +180,3 @@ try {
     [Console]::Error.WriteLine('ERROR|' + $_.Exception.Message)
     exit 1
 }
-
-
-
