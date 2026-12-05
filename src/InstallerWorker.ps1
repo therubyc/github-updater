@@ -54,7 +54,7 @@ function Get-RepoFromUrl([string]$Url) {
 
 function Get-LatestRuns([string]$Repo) {
     $branch = Invoke-Gh api --hostname github.com "repos/$Repo" --jq '.default_branch'
-    $json = Invoke-Gh run list -R "github.com/$Repo" --branch $branch --status success --limit 10 --json databaseId,headSha,createdAt
+    $json = Invoke-Gh run list -R "github.com/$Repo" --branch $branch --status success --limit 10 --json 'databaseId,headSha,createdAt'
     if (-not $json) { return @() }
     return @((($json -join "`n") | ConvertFrom-Json) | Sort-Object createdAt -Descending)
 }

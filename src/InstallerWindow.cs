@@ -82,8 +82,7 @@ internal sealed class InstallerWindow : Form
 
         Text = "VST3 Installer";
         StartPosition = FormStartPosition.CenterScreen;
-        AutoScaleDimensions = new SizeF(96, 96);
-        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleMode = AutoScaleMode.None;
         ClientSize = new Size(580, 646);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -136,6 +135,9 @@ internal sealed class InstallerWindow : Form
         statusCard.Controls.Add(statusSurface);
 
         Controls.AddRange(new Control[] { title, subtitle, tabs, statusCard });
+        ScaleToDpi(this);
+        tabs.ItemSize = new Size(Zoom(150), Zoom(36));
+        ScaleColumns(builds);
         Shown += delegate { repo.Focus(); };
         FormClosing += delegate(object sender, FormClosingEventArgs e) {
             if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
@@ -144,6 +146,28 @@ internal sealed class InstallerWindow : Form
         LoadHistory();
         LoadBuilds();
         ShowHistory();
+    }
+
+    // Das Layout ist für 96 DPI ausgelegt und wird hier auf die Windows-Skalierung vergrößert.
+    private static float DpiFactor()
+    {
+        using (var graphics = Graphics.FromHwnd(IntPtr.Zero)) return graphics.DpiX / 96f;
+    }
+
+    private static int Zoom(int value)
+    {
+        return (int)Math.Round(value * DpiFactor());
+    }
+
+    private static void ScaleToDpi(Form form)
+    {
+        float factor = DpiFactor();
+        form.Scale(new SizeF(factor, factor));
+    }
+
+    private static void ScaleColumns(ListView list)
+    {
+        foreach (ColumnHeader column in list.Columns) column.Width = Zoom(column.Width);
     }
 
     private void BuildInstallTab()
@@ -242,10 +266,10 @@ internal sealed class InstallerWindow : Form
         builds.BackColor = Surface;
         builds.Bounds = new Rectangle(20, 84, 488, 200);
         builds.AccessibleName = "Gefundene Repos";
-        builds.Columns.Add("Repo", 200);
+        builds.Columns.Add("Repo", 168);
         builds.Columns.Add("Status", 130);
-        builds.Columns.Add("Installiert", 78);
-        builds.Columns.Add("Neuester Build", 80);
+        builds.Columns.Add("Installiert", 76);
+        builds.Columns.Add("Neuester", 90);
 
         selectOutdated.Text = "Alle Updates wählen";
         selectOutdated.Bounds = new Rectangle(20, 296, 180, 34);
@@ -522,9 +546,11 @@ internal sealed class InstallerWindow : Form
             }
 
             int updates = builds.Items.Cast<ListViewItem>().Count(item => item.SubItems[1].Text == Outdated);
-            string heading = updates > 0
-                ? String.Format("{0} Update(s) verfügbar", updates)
-                : "Alles auf dem neuesten Stand";
+            int unknown = builds.Items.Cast<ListViewItem>().Count(item => item.SubItems[1].Text == "Nicht installiert");
+            string heading = updates > 0 ? String.Format("{0} Update(s) verfügbar", updates)
+                : problems.Count > 0 ? String.Format("{0} Repo(s) mit Fehler", problems.Count)
+                : unknown > 0 ? String.Format("{0} Repo(s) nicht installiert", unknown)
+                : "Prüfung abgeschlossen";
             string message = String.Format("{0} Repo(s) mit „{1}“ geprüft.", matches.Count, prefix);
             if (problems.Count > 0) message += Environment.NewLine + String.Join(Environment.NewLine, problems);
             SetStatus(heading, message, problems.Count > 0);
@@ -752,6 +778,7 @@ internal sealed class InstallerWindow : Form
             StylePrimary(confirm);
             StyleSecondary(cancel);
             dialog.Controls.AddRange(new Control[] { list, confirm, cancel });
+            ScaleToDpi(dialog);
             dialog.AcceptButton = confirm;
             dialog.CancelButton = cancel;
             list.DoubleClick += delegate { if (list.SelectedIndex >= 0) dialog.DialogResult = DialogResult.OK; };
@@ -764,7 +791,7 @@ internal sealed class InstallerWindow : Form
         using (var dialog = new Form {
             Text = "Repo-Übersicht", StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false,
-            AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96, 96),
+            AutoScaleMode = AutoScaleMode.None,
             ClientSize = new Size(540, 412), Font = Font, BackColor = Canvas, ForeColor = Ink
         })
         {
@@ -830,6 +857,8 @@ internal sealed class InstallerWindow : Form
             };
 
             dialog.Controls.AddRange(new Control[] {searchLabel, search, repos, result, select, close});
+            ScaleToDpi(dialog);
+            ScaleColumns(repos);
             dialog.AcceptButton = select;
             dialog.CancelButton = close;
             dialog.Shown += delegate { refresh(); search.Focus(); };
